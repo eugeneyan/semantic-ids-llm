@@ -25,13 +25,24 @@ from src.test_prompts import REC_TEST_PROMPTS, SYSTEM_PROMPT
 
 logger = setup_logger("finetune-qwen3-vocab", log_to_file=True)
 
+from huggingface_hub import login
+login(token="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")
+
+try:
+    #default, cusolver, magma
+    torch.backends.cuda.preferred_linalg_library('magma')
+    logger.info("Switched preferred CUDA linear algebra backend to magma.")
+except Exception as e:
+    logger.info(f"Failed to switch preferred CUDA linear algebra library: {e}")
 
 @dataclass
 class FineTuneConfig:
     """Configuration for Stage 1: Embedding initialization."""
 
     # Model settings
-    model_name: str = "unsloth/Qwen3-8B"
+    #model_name: str = "unsloth/Qwen3-8B"
+    #model_name: str = "unsloth/gpt-oss-20b"
+    model_name: str = "unsloth/Qwen3-0.6B"
     max_seq_length: int = 512
     dtype: Optional[torch.dtype] = None  # None for auto detection
     load_in_4bit: bool = False  # Must be False for embedding training (quantized models can't be trained)
@@ -54,9 +65,9 @@ class FineTuneConfig:
 
     # Training params
     learning_rate: float = 1e-3
-    batch_size: int = 32
+    batch_size: int = 16
     gradient_accumulation_steps: int = 1
-    max_steps: int = 1000
+    max_steps: int = -1
     num_train_epochs: int = 1  # Train for 1 epoch
     warmup_steps: int = 100
     weight_decay: float = 0.01
@@ -70,6 +81,7 @@ class FineTuneConfig:
 
     # Output settings
     output_dir: Path = Path("models/qwen3_8b_vocab_extended")
+    steps_per_train_log: int = 50
     steps_per_val_log: int = 250  # Validate and checkpoint every N steps
     save_steps: int = 5000  # Save checkpoints during training
 
@@ -273,7 +285,9 @@ def prepare_model(model, tokenizer, config: FineTuneConfig, num_new_tokens: int)
 
     # Unfreeze entire embedding layers for simplicity
     embedding_layer.weight.requires_grad = True
-    mask = torch.zeros(current_vocab_size, 1)
+    target_device = embedding_layer.weight.device
+    target_dtype = embedding_layer.weight.dtype
+    mask = torch.zeros(current_vocab_size, 1, device=target_device).to(target_dtype)
     mask[original_vocab_size:] = 1.0  # Unfreeze new tokens
     embedding_layer.weight.register_hook(lambda grad: grad * mask)
 
@@ -763,11 +777,11 @@ def train_embeddings(model, tokenizer, config: FineTuneConfig, num_new_tokens: i
         logger.info(f"Peak reserved memory for training % of max memory = {training_percentage} %.")
 
     # Log final summary
-    wandb.summary["final_loss"] = trainer_stats.training_loss if hasattr(trainer_stats, "training_loss") else None
-    wandb.summary["total_steps"] = (
-        trainer_stats.global_step if hasattr(trainer_stats, "global_step") else config.max_steps
-    )
-    wandb.summary["training_time_seconds"] = trainer_stats.metrics["train_runtime"]
+    #wandb.summary["final_loss"] = trainer_stats.training_loss if hasattr(trainer_stats, "training_loss") else None
+    #wandb.summary["total_steps"] = (
+    #    trainer_stats.global_step if hasattr(trainer_stats, "global_step") else config.max_steps
+    #)
+    #wandb.summary["training_time_seconds"] = trainer_stats.metrics["train_runtime"]
 
     logger.info("Stage 1 embedding initialization completed!")
     return trainer_stats
@@ -840,7 +854,7 @@ if __name__ == "__main__":
     device_manager = DeviceManager(logger)
     device = device_manager.device
 
-    run_name = f"qwen3-8b-embed-{config.category}-lr{config.learning_rate}"
+    run_name = f"qwen3-8b-embed-{config.category}-lr{config.learning_rate}-1"
     run = wandb.init(project="semantic-id-vocab-extension", name=run_name, config=config.__dict__)
     config.log_config()
 
@@ -857,12 +871,18 @@ if __name__ == "__main__":
         num_new_tokens = extend_tokenizer(model, tokenizer, config)
         model = prepare_model(model, tokenizer, config, num_new_tokens)
 
+    logger.info("Begin train embedding")
     train_stats = train_embeddings(model, tokenizer, config, num_new_tokens)
 
     logger.info("Saving embeddings as W&B artifact")
     embeddings = model.get_input_embeddings().weight
     new_embeddings = embeddings[len(tokenizer) - num_new_tokens :].detach().cpu()
 
+    wandb.init(
+        id=run.id, 
+        project="semantic-id-vocab-extension", 
+        resume="must"
+    )
     artifact = wandb.Artifact(
         f"semantic_embeddings_{config.category}",
         type="embeddings",
@@ -879,6 +899,7 @@ if __name__ == "__main__":
     np.save(embeddings_path, new_embeddings.float().numpy())
     artifact.add_file(str(embeddings_path))
     wandb.log_artifact(artifact)
+    logger.info("wandb finish log artifact")
 
     save_model_and_tokenizer(model, tokenizer, config)
 
@@ -888,4 +909,3 @@ if __name__ == "__main__":
     logger.info("Stage 1: Embedding initialization complete!")
     logger.info(f"Initialized {config.num_semantic_tokens + 2} new semantic ID tokens")
     logger.info(f"Model saved to: {config.output_dir / 'final'}")
-    logger.info("=" * 50)
