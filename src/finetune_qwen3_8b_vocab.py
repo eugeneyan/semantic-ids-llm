@@ -26,7 +26,6 @@ from src.test_prompts import REC_TEST_PROMPTS, SYSTEM_PROMPT
 logger = setup_logger("finetune-qwen3-vocab", log_to_file=True)
 
 from huggingface_hub import login
-login(token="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")
 
 try:
     #default, cusolver, magma
