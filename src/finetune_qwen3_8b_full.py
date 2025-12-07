@@ -36,7 +36,7 @@ class FullFineTuneConfig:
 
     # Model settings - Load from vocab extension checkpoint
     model_name: str = "models/qwen3_8b_vocab_extended/final"
-    max_seq_length: int = 2048
+    max_seq_length: int = 512
     dtype: Optional[torch.dtype] = None  # None for auto detection
     load_in_4bit: bool = False
     load_in_8bit: bool = False

@@ -80,7 +80,7 @@ class FineTuneConfig:
 
     # Output settings
     output_dir: Path = Path("models/qwen3_8b_vocab_extended")
-    steps_per_train_log: int = 50
+    steps_per_train_log: int = 50  # Log every N training steps
     steps_per_val_log: int = 250  # Validate and checkpoint every N steps
     save_steps: int = 5000  # Save checkpoints during training
 
@@ -761,6 +761,8 @@ def train_embeddings(model, tokenizer, config: FineTuneConfig, num_new_tokens: i
         logger.info(f"{start_gpu_memory} GB of memory reserved.")
 
     trainer_stats = trainer.train()
+    print("****************************")
+    print(train_stats)
 
     # Show final memory and time stats (if CUDA available)
     if torch.cuda.is_available():
